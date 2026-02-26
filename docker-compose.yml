@@ -1,0 +1,50 @@
+version: '3.8'
+
+services:
+  # 1. THE DATABASE: Where logs are stored permanently
+  db:
+    image: postgres:15
+    environment:
+      POSTGRES_USER: user
+      POSTGRES_PASSWORD: password
+      POSTGRES_DB: logs_db
+    ports:
+      - "5432:5432"
+    healthcheck: # Tells other services when the DB is actually ready
+      test: ["CMD-SHELL", "pg_isready -U user -d logs_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # 2. THE MESSENGER: Holds logs until the worker can save them
+  rabbitmq:
+    image: rabbitmq:3-management
+    ports:
+      - "5672:5672"   # Messaging port
+      - "15672:15672" # Management Dashboard
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "check_running"]
+      interval: 5s
+      retries: 5
+
+  # 3. THE DOOR (API): Receives the logs from the user
+  api:
+    build: .
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
+  # 4. THE WORKER: Picks up logs and saves them to PostgreSQL
+  logger_worker:
+    build: .
+    command: python app/worker.py
+    depends_on:
+      db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
